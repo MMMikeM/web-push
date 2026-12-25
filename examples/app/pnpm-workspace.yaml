@@ -2,3 +2,6 @@ allowBuilds:
   workerd: true
   sharp: false
   esbuild: true
+
+# 7 days, as in the library root
+minimumReleaseAge: 10080

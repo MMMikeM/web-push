@@ -79,11 +79,11 @@ To send one notification to a list of subscribers, `sendPushBatch` caps how many
 
 - **[RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292#section-3).** `aes128gcm` encryption and VAPID. There's no dependency tree to audit. Encryption is in [`src/encrypt.ts`](https://github.com/MMMikeM/web-push/blob/main/src/encrypt.ts) and VAPID signing in [`src/vapid.ts`](https://github.com/MMMikeM/web-push/blob/main/src/vapid.ts), both on Web Crypto, and [a test](https://github.com/MMMikeM/web-push/blob/main/test/rfc8291-vector.test.ts) pins the encryption's output byte-for-byte to [RFC 8291's Appendix A test vector](https://www.rfc-editor.org/rfc/rfc8291#appendix-A).
 - **Browsers.** Chrome, Edge, Firefox, Opera and Samsung Internet, Safari 16+ on macOS 13+, and Safari on iOS 16.4+ for web apps added to the home screen.
-- **Small.** Minified and gzipped per subpath entry, 1.3 kB for the browser client and 3.6 kB for the server. The size badge measures the whole package, ~4.6 kB.
+- **Small.** Minified and gzipped per subpath entry, 1.4 kB for the browser client and 3.9 kB for the server. The size badge measures the whole package, ~4.9 kB.
 
 ## Coming from `web-push`?
 
-[`web-push`](https://www.npmjs.com/package/web-push) is the established choice, and on Node it works well. Elsewhere it runs on each runtime's emulation of Node, and on Deno, Supabase and Cloudflare Workers that emulation has broken it before being fixed. It also brings 16 packages: a minimal Worker that sends with it uploads about 51 kB gzipped and takes longer to start, where one using this package uploads about 5 kB and starts as fast as an empty Worker. Both sizes are unminified, as wrangler builds by default, and CI measures them on every push. And it stops at the server.
+[`web-push`](https://www.npmjs.com/package/web-push) is the established choice, and on Node it works well. Elsewhere it runs on each runtime's emulation of Node, and on Deno, Supabase and Cloudflare Workers that emulation has broken it before being fixed. It also brings 16 packages: a minimal Worker that sends with it uploads about 50 kB gzipped and takes longer to start, where one using this package uploads about 5 kB and starts as fast as an empty Worker. Both sizes are unminified, as wrangler builds by default, and CI measures them on every push. And it stops at the server.
 
 [The full comparison](https://web-push.thelazyweb.dev/compare/) has the measurements and the bug history, and sets this package against the edge-native alternatives too. The [migration guide](https://web-push.thelazyweb.dev/guides/migrate-from-web-push/) keeps your stored subscriptions, keys and service worker.
 

@@ -463,6 +463,8 @@ const renderConstant = (name: string, symbol: Symbol) => {
 	];
 };
 
+const isPrivateField = ({ name }: Symbol): boolean => name.startsWith("#");
+
 const renderClass = (name: string, symbol: Symbol) => {
 	const constructors = checker.getSignaturesOfType(
 		checker.getTypeOfSymbol(symbol),
@@ -470,7 +472,7 @@ const renderClass = (name: string, symbol: Symbol) => {
 	);
 	const properties = checker
 		.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol))
-		.filter(declaredInLibrary);
+		.filter((property) => declaredInLibrary(property) && !isPrivateField(property));
 	const { before, after } = commonSections(name, symbol);
 	return [
 		`### \`${name}\``,

@@ -7,7 +7,10 @@ const [scope, name] = siteTitle.includes("/") ? siteTitle.split("/") : ["", site
 
 <a href={siteTitleHref} class="site-title" translate="no">
 	<WebPushMark />
-	<span>{scope && <span class="scope">{scope}/</span>}{name}</span>
+	<span>
+		{scope && <span class="scope">{scope}/</span>}
+		{name}
+	</span>
 </a>
 
 <style>

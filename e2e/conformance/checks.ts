@@ -4,7 +4,7 @@ import {
 	sendPushNotification,
 	WebPushError,
 } from "@mmmike/web-push/send";
-import { generateVapidKeys } from "@mmmike/web-push/vapid";
+import { createVapidJwt, generateVapidKeys } from "@mmmike/web-push/vapid";
 import {
 	decodeJwtSegment,
 	decryptAes128gcm,
@@ -18,7 +18,12 @@ import {
 /** One check's outcome, as printed by every runtime's runner. */
 export type CheckResult = { name: string; passed: boolean; detail?: string };
 
-type SentRequest = { url: string; headers: Record<string, string>; body: Uint8Array };
+type SentRequest = {
+	url: string;
+	headers: Record<string, string>;
+	body: Uint8Array;
+	redirect: RequestRedirect;
+};
 
 const ENDPOINT = "https://push.example.com/send/conformance";
 const SUBJECT = "mailto:conformance@example.com";
@@ -36,6 +41,8 @@ const withStubbedFetch = async <T>(
 			url,
 			headers: init?.headers as Record<string, string>,
 			body: init?.body as Uint8Array,
+			// Building the request makes the runtime reject any option it doesn't support.
+			redirect: new Request(url, init).redirect,
 		});
 		return new Response(null, { status: statusFor(url) });
 	};
@@ -213,6 +220,41 @@ const checks: Record<string, () => Promise<void>> = {
 		expectEqual(request.headers.TTL, "60", "TTL");
 		expectEqual(request.headers.Urgency, "high", "Urgency");
 		expectEqual(request.headers.Topic, "conformance", "Topic");
+	},
+
+	"asks the runtime's fetch not to follow redirects": async () => {
+		const client = await makeClientKeys();
+		const vapid = { ...(await generateVapidKeys()), subject: SUBJECT };
+		const [request] = await withStubbedFetch(
+			() => 201,
+			async (sent) => {
+				await sendPushNotification(
+					{ endpoint: ENDPOINT, keys: { p256dh: client.p256dh, auth: client.auth } },
+					{ title: "redirect" },
+					vapid,
+				);
+				return sent;
+			},
+		);
+		expectEqual(request.redirect, "manual", "redirect");
+	},
+
+	"refuses VAPID keys that aren't one P-256 pair": async () => {
+		const { publicKey } = await generateVapidKeys();
+		const { privateKey } = await generateVapidKeys();
+		const offCurve = toBase64Url(Uint8Array.of(0x04, ...new Uint8Array(64).fill(1)));
+		for (const [problem, key] of Object.entries({
+			"another pair's public key": publicKey,
+			"a public key off the curve": offCurve,
+		})) {
+			const outcome = await createVapidJwt({
+				audience: new URL(ENDPOINT).origin,
+				subject: SUBJECT,
+				publicKey: key,
+				privateKey,
+			}).then(() => "signed a token", String);
+			expectEqual(outcome, "Error: VAPID keys are not a valid P-256 key pair", problem);
+		}
 	},
 
 	"resolves false for a subscription the push service reports gone": async () => {

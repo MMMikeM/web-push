@@ -377,6 +377,16 @@ describe("sendPushBatch — caller input rejects up front", () => {
 		expect(mock).not.toHaveBeenCalled();
 	});
 
+	it("throws on an invalid urgency once, not once per subscription", async () => {
+		const mock = stubFetch(201);
+		const subs = [1, 2, 3].map((i) => subscription(`https://push.example/sub-${i}`));
+		const urgency = "critical" as unknown as "high";
+		await expect(sendPushBatch(subs, payload, vapid, { urgency })).rejects.toThrow(
+			'urgency must be "very-low", "low", "normal" or "high"',
+		);
+		expect(mock).not.toHaveBeenCalled();
+	});
+
 	it("throws on a timeoutMs AbortSignal.timeout would mishandle before any send", async () => {
 		const mock = stubFetch(201);
 		await expect(

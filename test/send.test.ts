@@ -47,6 +47,25 @@ const stubResponse = (response: Response): void => {
 	);
 };
 
+/** A body that sends `text`, then nothing more until the request's signal aborts it. */
+const stalledBody = (text: string, signal: AbortSignal): ReadableStream<Uint8Array> =>
+	new ReadableStream({
+		start: (controller) => {
+			controller.enqueue(new TextEncoder().encode(text));
+			signal.addEventListener("abort", () => controller.error(signal.reason));
+		},
+	});
+
+const stubStalledResponse = (init: ResponseInit): void => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<(input: string | URL | Request, init: RequestInit) => Promise<Response>>(
+			async (_input, { signal }) =>
+				new Response(stalledBody("partial", signal as AbortSignal), init),
+		),
+	);
+};
+
 const vapidJwtOf = (mock: ReturnType<typeof stubFetch>): string =>
 	vapidJwtFromAuthorization(headersOf(mock).Authorization);
 
@@ -205,6 +224,23 @@ describe("sendPushNotification — status handling", () => {
 		expect(cancelled).toBe(true);
 	});
 
+	it("refuses a redirect instead of posting to wherever it points", async () => {
+		const mock = stubFetch(307, "Temporary Redirect", { Location: "http://169.254.169.254/" });
+		const err = await sendPushNotification(subscription(), payload, vapid).catch((e) => e);
+		expect((mock.mock.calls[0][1] as RequestInit).redirect).toBe("manual");
+		expect(err).toBeInstanceOf(WebPushError);
+		expect(err.statusCode).toBe(307);
+	});
+
+	it("keeps the status and Retry-After of an error whose body stalls until the timeout", async () => {
+		stubStalledResponse({ status: 429, headers: { "Retry-After": "60" } });
+		const err = await sendPushNotification(subscription(), payload, vapid, {
+			timeoutMs: 20,
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(WebPushError);
+		expect(err).toMatchObject({ statusCode: 429, retryAfterMs: 60000, body: "partial" });
+	});
+
 	it("throws WebPushError with the status on other server errors", async () => {
 		stubFetch(500, "Internal Server Error");
 		const err = await sendPushNotification(subscription(), payload, vapid).catch((e) => e);
@@ -240,11 +276,23 @@ describe("sendPushNotification — status handling", () => {
 		expect(err.retryAfterMs).toBe(0);
 	});
 
-	it("keeps the raw header but a null retryAfterMs when Retry-After is unparseable", async () => {
-		stubFetch(429, "Too Many Requests", { "Retry-After": "soonish" });
-		const err = await sendPushNotification(subscription(), payload, vapid).catch((e) => e);
-		expect(err.retryAfter).toBe("soonish");
-		expect(err.retryAfterMs).toBeNull();
+	it.each(["soonish", "-5", "1.5", "retry 1"])(
+		"keeps the raw header but a null retryAfterMs when Retry-After is %s",
+		async (retryAfter) => {
+			stubFetch(429, "Too Many Requests", { "Retry-After": retryAfter });
+			const err = await sendPushNotification(subscription(), payload, vapid).catch((e) => e);
+			expect(err.retryAfter).toBe(retryAfter);
+			expect(err.retryAfterMs).toBeNull();
+		},
+	);
+
+	it.each([
+		["thousands of years in seconds", "99999999999"],
+		["more digits than a number holds", "9".repeat(400)],
+		["a date in the year 9999", "Fri, 31 Dec 9999 23:59:59 GMT"],
+	])("caps retryAfterMs at what setTimeout takes when Retry-After is %s", (_, retryAfter) => {
+		const err = new WebPushError("rate limited", 429, "", ENDPOINT, retryAfter);
+		expect(err.retryAfterMs).toBe(2 ** 31 - 1);
 	});
 });
 
@@ -359,6 +407,53 @@ describe("sendPushNotification — options", () => {
 		);
 	});
 
+	it.each([
+		{ status: 201, delivered: true },
+		{ status: 410, delivered: false },
+	])(
+		"resolves $delivered for a $status whose body stalls while a logger waits for it",
+		async ({ status, delivered }) => {
+			stubStalledResponse({ status });
+			const debug = vi.fn<(message: string, data?: Record<string, unknown>) => void>();
+			await expect(
+				sendPushNotification(subscription(), payload, vapid, { timeoutMs: 20, logger: { debug } }),
+			).resolves.toBe(delivered);
+			expect(debug).toHaveBeenCalledWith(
+				"Push response",
+				expect.objectContaining({ status, body: "partial" }),
+			);
+		},
+	);
+
+	it("resolves true for a delivered send even when the logger throws", async () => {
+		stubFetch(201);
+		const debug = vi.fn<() => void>().mockImplementation(() => {
+			throw new Error("log sink unavailable");
+		});
+		await expect(
+			sendPushNotification(subscription(), payload, vapid, { logger: { debug } }),
+		).resolves.toBe(true);
+	});
+
+	it.each([
+		{ form: "padded", reformat: (key: string) => `${key}=` },
+		{
+			form: "in the standard base64 alphabet",
+			reformat: (key: string) => key.replaceAll("-", "+").replaceAll("_", "/"),
+		},
+		{
+			form: "wrapped onto two lines",
+			reformat: (key: string) => `${key.slice(0, 76)}\n${key.slice(76)}`,
+		},
+	])("sends a VAPID public key $form as unpadded base64url", async ({ reformat }) => {
+		const mock = stubFetch(201);
+		await sendPushNotification(subscription(), payload, {
+			...vapid,
+			publicKey: reformat(vapid.publicKey),
+		});
+		expect(headersOf(mock).Authorization.split("k=")[1]).toBe(vapid.publicKey);
+	});
+
 	it("keeps the VAPID JWT expiry within 24h even for a long message ttl", async () => {
 		const mock = stubFetch(201);
 		const now = Math.floor(Date.now() / 1000);
@@ -396,6 +491,21 @@ describe("sendPushNotification — options", () => {
 		const h = headersOf(mock);
 		expect(h.Urgency).toBe("high");
 		expect(h.Topic).toBe("chat-42");
+	});
+
+	it("rejects an urgency RFC 8030 doesn't define without sending", async () => {
+		const mock = stubFetch(201);
+		const urgency = "critical" as unknown as "high";
+		await expect(sendPushNotification(subscription(), payload, vapid, { urgency })).rejects.toThrow(
+			'urgency must be "very-low", "low", "normal" or "high"',
+		);
+		expect(mock).not.toHaveBeenCalled();
+	});
+
+	it.each(["very-low", "low", "normal", "high"] as const)("accepts urgency %s", async (urgency) => {
+		const mock = stubFetch(201);
+		await sendPushNotification(subscription(), payload, vapid, { urgency });
+		expect(headersOf(mock).Urgency).toBe(urgency);
 	});
 
 	it("omits Urgency and Topic headers when not provided", async () => {
@@ -493,6 +603,13 @@ describe("sendPushNotification — payload forms", () => {
 });
 
 describe("WebPushError — safe serialization", () => {
+	it("keeps the endpoint readable but out of the fields a logger copies", () => {
+		const err = new WebPushError("Push service error: 500", 500, "", ENDPOINT);
+		expect(err.endpoint).toBe(ENDPOINT);
+		expect(Object.getOwnPropertyNames(err)).not.toContain("endpoint");
+		expect(JSON.stringify({ ...err })).not.toContain(ENDPOINT);
+	});
+
 	it("truncates the capability-URL endpoint and the body when JSON-serialized", () => {
 		const endpoint = `https://push.example/${"x".repeat(100)}`;
 		const err = new WebPushError("Push service error: 500", 500, "b".repeat(500), endpoint, "120");
@@ -563,6 +680,19 @@ describe("sendPushNotification — payload size & validation", () => {
 				keys: { p256dh: client.p256dh, auth: client.auth },
 			}),
 			message: "Invalid subscription endpoint: not a URL",
+		},
+		{
+			problem: "an endpoint with a username and password",
+			makeSubscription: (): PushSubscriptionData => ({
+				...subscription(),
+				endpoint: "https://user:secret@fcm.googleapis.com/fcm/send/abc",
+			}),
+			message: "Invalid subscription endpoint: must not contain a username or password",
+		},
+		{
+			problem: "a null subscription",
+			makeSubscription: () => null as unknown as PushSubscriptionData,
+			message: "Invalid subscription: not an object",
 		},
 		{
 			problem: "missing keys",
@@ -664,6 +794,9 @@ describe("isPushServiceEndpoint", () => {
 		["plain http", "http://fcm.googleapis.com/fcm/send/abc"],
 		["a lookalike suffix", "https://fcm.googleapis.com.evil.example/abc"],
 		["a lookalike prefix", "https://evilfcm.googleapis.com/abc"],
+		["a port", "https://fcm.googleapis.com:25/fcm/send/abc"],
+		["a username", "https://user@fcm.googleapis.com/fcm/send/abc"],
+		["a password", "https://:secret@fcm.googleapis.com/fcm/send/abc"],
 		["something that isn't a URL", "not a url"],
 	])("rejects %s", (_, endpoint) => {
 		expect(isPushServiceEndpoint(endpoint)).toBe(false);

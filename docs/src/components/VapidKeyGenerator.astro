@@ -6,29 +6,31 @@ const FIELDS = [
 ---
 
 <vapid-key-generator class="not-content">
-	{
-		FIELDS.map(({ name, label }) => (
-			<div class="field">
-				<label for={`vapid-${name}`}>{label}</label>
-				<div class="row">
-					<input
-						id={`vapid-${name}`}
-						data-key={name}
-						readonly
-						spellcheck="false"
-						autocomplete="off"
-						placeholder="Generating…"
-					/>
-					<button type="button" data-copy={name}>
-						Copy
-					</button>
-				</div>
+	{FIELDS.map(({ name, label }) => (
+		<div class="field">
+			<label for={`vapid-${name}`}>{label}</label>
+			<div class="row">
+				<input
+					id={`vapid-${name}`}
+					data-key={name}
+					readonly
+					spellcheck="false"
+					autocomplete="off"
+					placeholder="Generating…"
+				/>
+				<button type="button" data-copy={name}>
+					Copy
+				</button>
 			</div>
-		))
-	}
+		</div>
+	))}
 	<div class="actions">
-		<button type="button" class="primary" data-generate>New key pair</button>
-		<button type="button" data-copy="env">Copy as .env</button>
+		<button type="button" class="primary" data-generate>
+			New key pair
+		</button>
+		<button type="button" data-copy="env">
+			Copy as .env
+		</button>
 		<span class="status" role="status" aria-live="polite"></span>
 	</div>
 	<noscript>

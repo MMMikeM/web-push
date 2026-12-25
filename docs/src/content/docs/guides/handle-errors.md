@@ -8,15 +8,15 @@ sidebar:
 
 A send ends in one of seven ways, and only some are worth retrying:
 
-| Outcome                              | Meaning                                                                                   | What to do                   |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------- |
-| Resolves `true`                      | The push service accepted the message                                                     | Nothing                      |
-| Resolves `false`                     | The subscription is gone (404 or 410)                                                     | Delete it                    |
-| Throws `WebPushError`                | The push service refused it; `statusCode` says why                                        | Depends on the status, below |
-| Throws `TypeError` or `TimeoutError` | The request never completed: network, TLS, or no answer                                   | Retry                        |
-| Throws `AbortError`                  | Your own `signal` cancelled it                                                            | Nothing                      |
-| Throws `InvalidSubscriptionError`    | The subscription is malformed: its endpoint isn't `https:`, or a key is missing or broken | Delete it                    |
-| Throws a plain `Error`               | Your own input is wrong: the VAPID config, payload size, `topic`, `ttl` or `timeoutMs`    | Fix it                       |
+| Outcome                              | Meaning                                                                                           | What to do                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Resolves `true`                      | The push service accepted the message                                                             | Nothing                      |
+| Resolves `false`                     | The subscription is gone (404 or 410)                                                             | Delete it                    |
+| Throws `WebPushError`                | The push service refused it; `statusCode` says why                                                | Depends on the status, below |
+| Throws `TypeError` or `TimeoutError` | The request never completed: network, TLS, or no answer                                           | Retry                        |
+| Throws `AbortError`                  | Your own `signal` cancelled it                                                                    | Nothing                      |
+| Throws `InvalidSubscriptionError`    | The subscription is malformed: a bad endpoint URL, or a key that is missing or broken             | Delete it                    |
+| Throws a plain `Error`               | Your own input is wrong: the VAPID config, payload size, `topic`, `urgency`, `ttl` or `timeoutMs` | Fix it                       |
 
 ## Push service statuses
 
@@ -26,6 +26,7 @@ A send ends in one of seven ways, and only some are worth retrying:
 - **5xx** is the push service's own fault. Retry with backoff.
 - **401 or 403** usually means the VAPID keys don't match the ones the subscription was created with. See [Rotate VAPID keys](/guides/rotate-vapid-keys/).
 - **400 or 413** means the request itself is wrong. A retry fails again.
+- **3xx** is a redirect, which a send never follows. Push services don't redirect senders, so check where the endpoint came from.
 
 When the push service sends a `Retry-After` header, `retryAfterMs` holds it as milliseconds from now. It is `null` otherwise, so fall back to your own delay.
 
@@ -73,7 +74,7 @@ const retryDelayMs = (error: unknown, attempt: number): number =>
 
 An `AbortError` only happens when your own `signal` aborts, so it isn't retried here.
 
-Before 1.4.0, a malformed subscription could also throw a `TypeError`, and this check would retry it forever. Upgrade before relying on it.
+Older versions could also throw a `TypeError` for a malformed subscription, and this check would retry it forever. Upgrade before relying on it.
 
 ## Retrying a batch
 
@@ -119,4 +120,6 @@ if (
 
 ## Logging failures
 
-A subscription endpoint is a secret: anyone holding it can push to that device. `WebPushError` truncates its endpoint and body when serialized, so a structured logger that logs the error object is safe. If you log fields by hand, prefer `statusCode` and `retryAfterMs`, and leave the endpoint out.
+A subscription endpoint is a secret: anyone holding it can push to that device. Logging a `WebPushError` is safe: `console` and loggers that copy an error's fields leave its endpoint out, and `JSON.stringify` truncates it. If you log fields by hand, prefer `statusCode` and `retryAfterMs`.
+
+A network `TypeError` comes from the runtime, and Deno and Bun put the full URL in theirs. Log its `name`, not the error itself.
