@@ -20,10 +20,13 @@ const published = new Date().toLocaleDateString("en-GB", { month: "long", year: 
 <div class="rfc-header decoration" data-pagefind-ignore>
 	<p>
 		<span class="wide-only">Independent Submission</span>
-		<span class="narrow-only"
-			>Informational · {project.initialledAuthor} · <a href="https://thelazyweb.dev">thelazyweb.dev</a></span
-		>
-		<span>Request for Comments: <a href={issueUrl}>open an issue</a></span>
+		<span class="narrow-only">
+			Informational · {project.initialledAuthor} ·{" "}
+			<a href="https://thelazyweb.dev">thelazyweb.dev</a>
+		</span>
+		<span>
+			Request for Comments: <a href={issueUrl}>open an issue</a>
+		</span>
 		<span class="wide-only">Category: Informational</span>
 	</p>
 	<p class="end wide-only">
@@ -36,24 +39,24 @@ const published = new Date().toLocaleDateString("en-GB", { month: "long", year: 
 <div class="lead">
 	<div class="hero">
 		<h1 id="_top" data-page-title>
-			{beforeHighlight}{afterHighlight !== undefined && <mark>{highlight}</mark>}{afterHighlight}
+			{beforeHighlight}
+			{afterHighlight !== undefined && <mark>{highlight}</mark>}
+			{afterHighlight}
 		</h1>
-		{
-			tagline && (
-				<div class="tagline">
-					<p>
-						{beforeAnchor}
-						{afterAnchor !== undefined && <u>{note?.target}</u>}
-						{afterAnchor}
-					</p>
-					{note && (
-						<MarginNote id="hero" anchor=".hero .tagline u" written>
-							{note.text}
-						</MarginNote>
-					)}
-				</div>
-			)
-		}
+		{tagline && (
+			<div class="tagline">
+				<p>
+					{beforeAnchor}
+					{afterAnchor !== undefined && <u>{note?.target}</u>}
+					{afterAnchor}
+				</p>
+				{note && (
+					<MarginNote id="hero" anchor=".hero .tagline u" written>
+						{note.text}
+					</MarginNote>
+				)}
+			</div>
+		)}
 		<div class="actions">
 			{actions.map(({ link, text, variant, icon }) => (
 				<LinkButton href={link} variant={variant} icon={icon?.name}>
@@ -62,8 +65,18 @@ const published = new Date().toLocaleDateString("en-GB", { month: "long", year: 
 			))}
 		</div>
 		<div class="install">
-			<code><span class="prompt decoration" aria-hidden="true">$ </span>{install}</code>
-			<button type="button" class="decoration" aria-label="Copy the install command" data-copy={install}>
+			<code>
+				<span class="prompt decoration" aria-hidden="true">
+					${" "}
+				</span>
+				{install}
+			</code>
+			<button
+				type="button"
+				class="decoration"
+				aria-label="Copy the install command"
+				data-copy={install}
+			>
 				<svg
 					class="copy-icon"
 					aria-hidden="true"

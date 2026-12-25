@@ -16,9 +16,17 @@ if (!placements) {
 	throw new Error(`margin-notes.json has no placements for the margin note "${id}"`);
 }
 // The slot arrives as HTML, with the characters Astro escapes in text escaped.
-const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+const ENTITIES: Record<string, string> = {
+	"&amp;": "&",
+	"&lt;": "<",
+	"&gt;": ">",
+	"&quot;": '"',
+	"&#39;": "'",
+};
 const writtenText = written
-	? (await Astro.slots.render("default")).trim().replace(/&(amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity)
+	? (await Astro.slots.render("default"))
+			.trim()
+			.replace(/&(amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity)
 	: "";
 const letters = [...writtenText];
 
@@ -37,42 +45,44 @@ const arrows = ranges(placements).flatMap(({ from, placement }) =>
 	data-written={written ? "" : undefined}
 	style={written ? `--letters: ${letters.length}` : undefined}
 >
-	{
-		written ? (
-			<div class="text">
-				<span class="sr-only">{writtenText}</span>
-				<span aria-hidden="true">
-					{letters.map((letter, index) =>
-						letter === " " ? " " : <span class="letter" style={`--i: ${index}`}>{letter}</span>,
-					)}
-				</span>
-			</div>
-		) : (
-			<div class="text">
-				<slot />
-			</div>
-		)
-	}
-	{
-		arrows.map(({ at, arrow }) => (
-			<svg
-				class="arrow"
-				data-at={at}
-				data-arrow={JSON.stringify(arrow)}
-				aria-hidden="true"
-				width="1"
-				height="1"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.6"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-			>
-				<path class="curve" pathLength="1" />
-				<path class="head" pathLength="1" />
-			</svg>
-		))
-	}
+	{written ? (
+		<div class="text">
+			<span class="sr-only">{writtenText}</span>
+			<span aria-hidden="true">
+				{letters.map((letter, index) =>
+					letter === " " ? (
+						" "
+					) : (
+						<span class="letter" style={`--i: ${index}`}>
+							{letter}
+						</span>
+					),
+				)}
+			</span>
+		</div>
+	) : (
+		<div class="text">
+			<slot />
+		</div>
+	)}
+	{arrows.map(({ at, arrow }) => (
+		<svg
+			class="arrow"
+			data-at={at}
+			data-arrow={JSON.stringify(arrow)}
+			aria-hidden="true"
+			width="1"
+			height="1"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="1.6"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+		>
+			<path class="curve" pathLength="1" />
+			<path class="head" pathLength="1" />
+		</svg>
+	))}
 	<style is:inline data-note-style={id} set:html={placementCss(id, placements)} />
 </div>
 

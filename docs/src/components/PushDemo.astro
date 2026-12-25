@@ -25,7 +25,9 @@ import Bell from "./NotificationIcon.astro";
 					<span class="again">Send another</span>
 				</span>
 			</button>
-			<noscript><p>The demo needs JavaScript.</p></noscript>
+			<noscript>
+				<p>The demo needs JavaScript.</p>
+			</noscript>
 		</div>
 		<slot name="note" />
 	</div>
@@ -38,23 +40,32 @@ import Bell from "./NotificationIcon.astro";
 				<li data-step="arrive">Arrive on your screen</li>
 			</ol>
 			<div class="countdown" hidden>
-				<span class="sending">Sending in <span class="seconds"></span></span>
+				<span class="sending">
+					Sending in <span class="seconds"></span>
+				</span>
 				<span class="drain"></span>
 			</div>
 			<p class="message" role="status" aria-live="polite">
 				It arrives as a real notification, and here on the page.
 			</p>
 		</div>
-		<div class="code"><slot /></div>
+		<div class="code">
+			<slot />
+		</div>
 	</div>
 	<div class="toast notification not-content decoration" role="status" aria-live="polite" hidden>
 		<Bell />
 		<div class="notification-text">
-			<p class="meta"><span>web-push.thelazyweb.dev</span><span>now</span></p>
+			<p class="meta">
+				<span>web-push.thelazyweb.dev</span>
+				<span>now</span>
+			</p>
 			<p class="title"></p>
 			<p class="body"></p>
 		</div>
-		<button type="button" class="toast-close" aria-label="Dismiss" data-dismiss>×</button>
+		<button type="button" class="toast-close" aria-label="Dismiss" data-dismiss>
+			×
+		</button>
 	</div>
 </push-demo>
 

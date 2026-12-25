@@ -12,32 +12,30 @@ const RUNTIMES = ["Node", "Bun", "Deno", "Cloudflare Workers", "Vercel Edge"];
 ---
 
 <runtime-select class="not-content">
-	{
-		inline ? (
-			<label class="inline-control">
-				<span class="inline-label">Runtime</span>
-				<select autocomplete="off">
-					{RUNTIMES.map((runtime, index) => (
-						<option value={runtime} selected={index === 0}>
-							{runtime}
-						</option>
-					))}
-				</select>
-				<Icon name="down-caret" class="inline-caret" />
-			</label>
-		) : (
-			<Select
-				icon="setting"
-				label="Runtime"
-				width="13em"
-				options={RUNTIMES.map((runtime, index) => ({
-					label: runtime,
-					value: runtime,
-					selected: index === 0,
-				}))}
-			/>
-		)
-	}
+	{inline ? (
+		<label class="inline-control">
+			<span class="inline-label">Runtime</span>
+			<select autocomplete="off">
+				{RUNTIMES.map((runtime, index) => (
+					<option value={runtime} selected={index === 0}>
+						{runtime}
+					</option>
+				))}
+			</select>
+			<Icon name="down-caret" class="inline-caret" />
+		</label>
+	) : (
+		<Select
+			icon="setting"
+			label="Runtime"
+			width="13em"
+			options={RUNTIMES.map((runtime, index) => ({
+				label: runtime,
+				value: runtime,
+				selected: index === 0,
+			}))}
+		/>
+	)}
 </runtime-select>
 
 <script>

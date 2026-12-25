@@ -5,16 +5,14 @@ import RuntimeSelect from "./RuntimeSelect.astro";
 const { runtimePicker } = Astro.locals.starlightRoute.entry.data;
 ---
 
-{
-	runtimePicker ? (
-		<div class="title-row">
-			<Default />
-			<RuntimeSelect inline />
-		</div>
-	) : (
+{runtimePicker ? (
+	<div class="title-row">
 		<Default />
-	)
-}
+		<RuntimeSelect inline />
+	</div>
+) : (
+	<Default />
+)}
 
 <style>
 	/* Starlight gives the title a top margin; the row takes it, so both centre on one line. */

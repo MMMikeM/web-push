@@ -6,7 +6,9 @@ import Default from "@astrojs/starlight/components/Header.astro";
 const splash = !Astro.locals.starlightRoute.hasSidebar;
 ---
 
-<div class:list={["header-root", { splash }]}><Default /></div>
+<div class:list={["header-root", { splash }]}>
+	<Default />
+</div>
 
 <style>
 	.header-root {
