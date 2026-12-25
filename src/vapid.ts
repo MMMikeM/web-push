@@ -81,6 +81,8 @@ export const generateVapidKeys = async (): Promise<{
 	};
 };
 
+const ES256 = { name: "ECDSA", hash: "SHA-256" };
+
 /** Inputs for {@link createVapidJwt}. */
 export type VapidJwtOptions = {
 	/** The origin of the push service (e.g., https://fcm.googleapis.com) */
@@ -95,6 +97,8 @@ export type VapidJwtOptions = {
 	expiration?: number;
 };
 
+const INVALID_VAPID_KEY_PAIR = "VAPID keys are not a valid P-256 key pair";
+
 const encodeJwtSegment = (segment: object): string =>
 	uint8ArrayToUrlBase64(new TextEncoder().encode(JSON.stringify(segment)));
 
@@ -107,14 +111,14 @@ const decodeVapidKey = (value: string, name: string): Uint8Array<ArrayBuffer> =>
 };
 
 /**
- * Rebuild the ECDSA signing key from the raw VAPID key pair. Web Crypto has no
- * "raw" import for private keys, so the P-256 point is split into the JWK
+ * Rebuild the ECDSA keys from the raw VAPID key pair. Web Crypto has no "raw"
+ * import for private keys, so the P-256 point is split into the JWK
  * coordinates it does accept.
  *
  * @throws {Error} if either key is the wrong length or encoding, or the pair
  * isn't a valid P-256 key.
  */
-const importSigningKey = async (publicKey: string, privateKey: string): Promise<CryptoKey> => {
+const importKeyPair = async (publicKey: string, privateKey: string): Promise<CryptoKeyPair> => {
 	const publicKeyArray = decodeVapidKey(publicKey, "public key");
 	const privateKeyArray = decodeVapidKey(privateKey, "private key");
 	if (publicKeyArray.length !== 65 || publicKeyArray[0] !== 0x04) {
@@ -132,15 +136,13 @@ const importSigningKey = async (publicKey: string, privateKey: string): Promise<
 		d: uint8ArrayToUrlBase64(privateKeyArray),
 	};
 	try {
-		return await crypto.subtle.importKey(
-			"jwk",
-			jwk,
-			{ name: "ECDSA", namedCurve: "P-256" },
-			false,
-			["sign"],
-		);
+		const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+		return {
+			privateKey: await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["sign"]),
+			publicKey: await crypto.subtle.importKey("raw", publicKeyArray, algorithm, false, ["verify"]),
+		};
 	} catch (cause) {
-		throw new Error("VAPID keys are not a valid P-256 key pair", { cause });
+		throw new Error(INVALID_VAPID_KEY_PAIR, { cause });
 	}
 };
 
@@ -148,7 +150,7 @@ const importSigningKey = async (publicKey: string, privateKey: string): Promise<
  * Create a VAPID JWT for authenticating with push services.
  *
  * @throws {Error} if the expiration isn't a whole number from 1 to 86400 seconds, the subject is
- * not a `mailto:`/`https://` URI, or either key is malformed.
+ * not a `mailto:`/`https://` URI, or the keys are malformed or from different pairs.
  */
 export const createVapidJwt = async (options: VapidJwtOptions): Promise<string> => {
 	const { audience, subject, publicKey, privateKey, expiration = 43200 } = options;
@@ -170,12 +172,18 @@ export const createVapidJwt = async (options: VapidJwtOptions): Promise<string> 
 		.map(encodeJwtSegment)
 		.join(".");
 
-	const signingKey = await importSigningKey(publicKey, privateKey);
-	const signature = await crypto.subtle.sign(
-		{ name: "ECDSA", hash: "SHA-256" },
-		signingKey,
-		new TextEncoder().encode(unsignedToken),
-	);
+	const keyPair = await importKeyPair(publicKey, privateKey);
+	const tokenBytes = new TextEncoder().encode(unsignedToken);
+	const signature = await crypto.subtle.sign(ES256, keyPair.privateKey, tokenBytes);
+	// Deno imports a public key that's off the curve or from another pair without
+	// complaint, then signs tokens every push service refuses. Verifying the token
+	// returns false for the second and throws for the first.
+	const verified = await crypto.subtle
+		.verify(ES256, keyPair.publicKey, signature, tokenBytes)
+		.catch(() => false);
+	if (!verified) {
+		throw new Error(INVALID_VAPID_KEY_PAIR);
+	}
 
 	return `${unsignedToken}.${uint8ArrayToUrlBase64(new Uint8Array(signature))}`;
 };

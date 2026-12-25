@@ -6,6 +6,7 @@
 import { assertPayloadWithinLimit, encryptPayload, validatePushInputs } from "./encrypt";
 import { InvalidSubscriptionError } from "./errors";
 import type {
+	Logger,
 	PushPayload,
 	PushSubscriptionData,
 	SendPushBatchOptions,
@@ -13,9 +14,10 @@ import type {
 	SendPushOptions,
 	VapidConfig,
 } from "./types";
-import { createVapidJwt, uint8ArrayToUrlBase64 } from "./vapid";
+import { createVapidJwt, uint8ArrayToUrlBase64, urlBase64ToUint8Array } from "./vapid";
 
 export type {
+	Logger,
 	PushSubscriptionData,
 	PushPayload,
 	VapidConfig,
@@ -24,17 +26,23 @@ export type {
 	SendPushBatchResult,
 };
 
+/**
+ * RFC 9110 §5.6.7: every form of HTTP-date opens with the weekday. `Date.parse`
+ * alone reads "1.5" and "-5" as dates in 2001.
+ */
+const parseHttpDate = (value: string): number =>
+	/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(value) ? Date.parse(value) : Number.NaN;
+
 /** RFC 9110 §10.2.3: `Retry-After` is either delta-seconds or an HTTP-date. */
 const parseRetryAfterMs = (retryAfter: string | null): number | null => {
 	if (retryAfter === null) {
 		return null;
 	}
 	const trimmed = retryAfter.trim();
-	if (/^\d+$/.test(trimmed)) {
-		return Number(trimmed) * 1000;
-	}
-	const date = Date.parse(trimmed);
-	return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
+	const delayMs = /^\d+$/.test(trimmed)
+		? Number(trimmed) * 1000
+		: parseHttpDate(trimmed) - Date.now();
+	return Number.isNaN(delayMs) ? null : Math.min(Math.max(0, delayMs), MAX_TIMEOUT_MS);
 };
 
 export { InvalidSubscriptionError };
@@ -53,16 +61,15 @@ export class WebPushError extends Error {
 	readonly statusCode: number;
 	/** The push service's response body, cut off after its first 4 KB */
 	readonly body: string;
-	/**
-	 * The full subscription endpoint, a capability URL: anyone holding it can
-	 * push to the device. Route on it, but keep it out of logs; serializers
-	 * that honor `toJSON` get a truncated one.
-	 */
-	readonly endpoint: string;
 	/** The `Retry-After` header verbatim: delta-seconds or an HTTP-date */
 	readonly retryAfter: string | null;
-	/** `Retry-After` as milliseconds from now; `null` when absent or unparseable */
+	/**
+	 * `Retry-After` as milliseconds from now, at most the 2^31 - 1 that `setTimeout`
+	 * takes; `null` when absent or unparseable
+	 */
 	readonly retryAfterMs: number | null;
+	// Private, so loggers that copy an error's own fields never see it.
+	readonly #endpoint: string;
 
 	constructor(
 		message: string,
@@ -75,16 +82,22 @@ export class WebPushError extends Error {
 		this.name = "WebPushError";
 		this.statusCode = statusCode;
 		this.body = body;
-		this.endpoint = endpoint;
+		this.#endpoint = endpoint;
 		this.retryAfter = retryAfter;
 		this.retryAfterMs = parseRetryAfterMs(retryAfter);
 	}
 
 	/**
-	 * Truncates `endpoint` and `body` for serialization. Without this,
-	 * `JSON.stringify` on the error would emit every enumerable field,
-	 * persisting the full capability URL into any structured log.
+	 * The full subscription endpoint, a capability URL: anyone holding it can
+	 * push to the device. Route on it, but keep it out of logs. Logging the
+	 * error itself is safe: `console` and loggers that copy its fields leave
+	 * the endpoint out, and `toJSON` truncates it.
 	 */
+	get endpoint(): string {
+		return this.#endpoint;
+	}
+
+	/** Truncates `endpoint` and `body`, so a serialized error can't push to the device. */
 	toJSON(): Record<string, string | number | null> {
 		return {
 			name: this.name,
@@ -166,20 +179,35 @@ const assertValidTopic = (topic: string | undefined): void => {
 	}
 };
 
+/** RFC 8030 §5.3 */
+const assertValidUrgency = (urgency: SendPushOptions["urgency"]): void => {
+	if (urgency && !/^(?:very-low|low|normal|high)$/.test(urgency)) {
+		throw new Error('urgency must be "very-low", "low", "normal" or "high"');
+	}
+};
+
 // Malformed subscription input throws InvalidSubscriptionError, never the
 // TypeError that `new URL` or a missing `keys` would, so TypeError means the
-// network alone.
-const subscriptionKeys = ({ keys }: PushSubscriptionData): [p256dh: string, auth: string] => {
+// network alone. Rows are often cast from a database or JSON, hence the null.
+const assertSubscription: (
+	subscription: PushSubscriptionData | null | undefined,
+) => asserts subscription is PushSubscriptionData = (subscription) => {
+	if (!subscription) {
+		throw new InvalidSubscriptionError("Invalid subscription: not an object");
+	}
+	const { keys } = subscription;
 	if (typeof keys?.p256dh !== "string" || typeof keys.auth !== "string") {
 		throw new InvalidSubscriptionError("Invalid subscription: missing its p256dh or auth key");
 	}
-	return [keys.p256dh, keys.auth];
 };
 
 // The browsers' push services: Chrome and other Chromium browsers, Edge,
 // Firefox, and Safari on macOS and iOS.
 const PUSH_SERVICE_HOST =
 	/^(?:fcm\.googleapis\.com|(?:[\w-]+\.)+(?:notify\.windows\.com|push\.services\.mozilla\.com|push\.apple\.com))$/;
+
+/** Node's `fetch` refuses such a URL with a `TypeError`; other runtimes send to it. */
+const hasCredentials = ({ username, password }: URL): boolean => username !== "" || password !== "";
 
 /**
  * Whether an endpoint is an `https:` URL on a browser's push service: Google's
@@ -195,7 +223,7 @@ export const isPushServiceEndpoint = (endpoint: string): boolean => {
 		return false;
 	}
 	const url = new URL(endpoint);
-	return url.protocol === "https:" && PUSH_SERVICE_HOST.test(url.hostname);
+	return url.protocol === "https:" && !hasCredentials(url) && PUSH_SERVICE_HOST.test(url.host);
 };
 
 /** The JWT `aud` claim is the push service origin, not the full endpoint. */
@@ -208,6 +236,11 @@ const pushServiceOrigin = (endpoint: string): string => {
 	if (url.protocol !== "https:") {
 		throw new InvalidSubscriptionError(
 			"Invalid subscription endpoint: must be an https: URL (RFC 8030 §3)",
+		);
+	}
+	if (hasCredentials(url)) {
+		throw new InvalidSubscriptionError(
+			"Invalid subscription endpoint: must not contain a username or password",
 		);
 	}
 	return `${url.protocol}//${url.host}`;
@@ -243,10 +276,12 @@ const assertValidTtl = (ttl: number | undefined): void => {
 
 const assertValidSendOptions = ({
 	topic,
+	urgency,
 	ttl,
 	timeoutMs = DEFAULT_TIMEOUT_MS,
 }: SendPushOptions): void => {
 	assertValidTopic(topic);
+	assertValidUrgency(urgency);
 	assertValidTtl(ttl);
 	assertValidTimeout(timeoutMs);
 };
@@ -255,6 +290,13 @@ const requestSignal = (signal: AbortSignal | undefined, timeoutMs: number): Abor
 	signal
 		? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
 		: AbortSignal.timeout(timeoutMs);
+
+/**
+ * `atob` decodes a key with padding, line breaks or the standard base64
+ * alphabet, none of which RFC 8292 §3.2 allows in the header's `k` parameter.
+ */
+const vapidKeyParameter = (vapidPublicKey: string): string =>
+	uint8ArrayToUrlBase64(urlBase64ToUint8Array(vapidPublicKey));
 
 const buildPushHeaders = ({
 	jwt,
@@ -270,7 +312,7 @@ const buildPushHeaders = ({
 	topic: string | undefined;
 }): Record<string, string> => {
 	const headers: Record<string, string> = {
-		Authorization: `vapid t=${jwt}, k=${vapidPublicKey}`,
+		Authorization: `vapid t=${jwt}, k=${vapidKeyParameter(vapidPublicKey)}`,
 		"Content-Encoding": "aes128gcm",
 		"Content-Type": "application/octet-stream",
 		TTL: String(ttl),
@@ -287,6 +329,8 @@ const buildPushHeaders = ({
  */
 const MAX_RESPONSE_BODY_BYTES = 4096;
 
+// The status is already known by the time the body is read, so a body that
+// stalls until the timeout or breaks off ends the text early and never throws.
 const readBodyPrefix = async (response: Response): Promise<string> => {
 	if (!response.body) {
 		return "";
@@ -295,18 +339,21 @@ const readBodyPrefix = async (response: Response): Promise<string> => {
 	const decoder = new TextDecoder();
 	let text = "";
 	let bytesRead = 0;
-	while (bytesRead < MAX_RESPONSE_BODY_BYTES) {
-		// oxlint-disable-next-line no-await-in-loop -- a stream yields its chunks in order
-		const { done, value } = await reader.read();
-		if (done) {
-			return text + decoder.decode();
+	try {
+		while (bytesRead < MAX_RESPONSE_BODY_BYTES) {
+			// oxlint-disable-next-line no-await-in-loop -- a stream yields its chunks in order
+			const { done, value } = await reader.read();
+			if (done) {
+				return text + decoder.decode();
+			}
+			text += decoder.decode(value.subarray(0, MAX_RESPONSE_BODY_BYTES - bytesRead), {
+				stream: true,
+			});
+			bytesRead += value.length;
 		}
-		text += decoder.decode(value.subarray(0, MAX_RESPONSE_BODY_BYTES - bytesRead), {
-			stream: true,
-		});
-		bytesRead += value.length;
+	} catch {
+		return text;
 	}
-	// The status is already known, so a cancel that fails can't change the outcome.
 	// Skipping the decoder's flush drops a character cut at the cap instead of
 	// ending the text on U+FFFD.
 	reader.cancel().catch(ignore);
@@ -314,6 +361,30 @@ const readBodyPrefix = async (response: Response): Promise<string> => {
 };
 
 const ignore = (): void => {};
+
+// The endpoint and the message's Location are both capability URLs: whoever
+// holds one can push to the subscription, or act on the message (RFC 8030
+// §6). Only their prefix reaches a log.
+const logResponse = (
+	logger: Logger | undefined,
+	endpoint: string,
+	response: Response,
+	body: string,
+): void => {
+	const keptTtl = response.headers.get("ttl");
+	try {
+		logger?.debug?.("Push response", {
+			endpoint: endpoint.slice(0, 50),
+			status: response.status,
+			statusText: response.statusText,
+			body: body.slice(0, 200),
+			location: response.headers.get("location")?.slice(0, 50) ?? null,
+			ttl: keptTtl === null ? null : Number(keptTtl),
+		});
+	} catch {
+		// A logger that throws can't undo a send the push service has answered.
+	}
+};
 
 const postToPushService = async (
 	subscription: PushSubscriptionData,
@@ -341,6 +412,9 @@ const postToPushService = async (
 		method: "POST",
 		headers: buildPushHeaders({ jwt, vapidPublicKey, ttl: wholeTtl(ttl), urgency, topic }),
 		body: encryptedPayload,
+		// A redirect could lead off the checked https: endpoint, and its target's
+		// status would pass for the push service's. Not "error", which Workers reject.
+		redirect: "manual",
 		signal: requestSignal(signal, wholeTimeoutMs(timeoutMs)),
 	});
 
@@ -353,19 +427,7 @@ const postToPushService = async (
 	}
 
 	const responseText = await readBodyPrefix(response);
-
-	// The endpoint and the message's Location are both capability URLs: whoever
-	// holds one can push to the subscription, or act on the message (RFC 8030
-	// §6). Only their prefix reaches a log.
-	const keptTtl = response.headers.get("ttl");
-	logger?.debug?.("Push response", {
-		endpoint: subscription.endpoint.slice(0, 50),
-		status: response.status,
-		statusText: response.statusText,
-		body: responseText.slice(0, 200),
-		location: response.headers.get("location")?.slice(0, 50) ?? null,
-		ttl: keptTtl === null ? null : Number(keptTtl),
-	});
+	logResponse(logger, subscription.endpoint, response, responseText);
 
 	if (settled) {
 		return response.ok;
@@ -386,7 +448,8 @@ const postToPushService = async (
  * Send a push notification to a subscription endpoint.
  *
  * Each request carries a timeout (default 30s) and, when provided, the
- * caller's `signal`; hitting either rejects with the abort reason.
+ * caller's `signal`; hitting either before the push service answers rejects
+ * with the abort reason.
  *
  * @param payload A {@link PushPayload} is JSON-serialized; a {@link rawPayload}
  * wrapper is encrypted and sent verbatim
@@ -398,9 +461,10 @@ const postToPushService = async (
  * @throws the `signal`'s abort reason when it aborts: an `AbortError` `DOMException`
  * unless you passed `abort()` a reason of your own
  * @throws {InvalidSubscriptionError} when the subscription's endpoint isn't an
- * `https:` URL or its keys are missing or malformed: delete it
+ * `https:` URL or carries a username or password, or its keys are missing or
+ * malformed: delete it
  * @throws {Error} on your own invalid input: VAPID config, payload size,
- * `topic`, `ttl` or `timeoutMs`
+ * `topic`, `urgency`, `ttl` or `timeoutMs`
  * @example
  * ```ts
  * const delivered = await sendPushNotification(subscription, payload, vapid);
@@ -420,7 +484,8 @@ export const sendPushNotification = async (
 	// Reject bad input *before* signing the VAPID JWT — no point paying for an
 	// ECDSA signature on a request we'll refuse.
 	const payloadBytes = encodePayload(payload);
-	validatePushInputs(payloadBytes, ...subscriptionKeys(subscription));
+	assertSubscription(subscription);
+	validatePushInputs(payloadBytes, subscription.keys.p256dh, subscription.keys.auth);
 
 	// JWT expiry is independent of the message TTL: push services reject tokens
 	// valid for more than 24h, whereas TTL (message retention) is routinely longer.
@@ -450,14 +515,16 @@ export const sendPushNotification = async (
  * @param payload A {@link PushPayload} is JSON-serialized; a {@link rawPayload}
  * wrapper is encrypted and sent verbatim
  * @throws {Error} on caller input — invalid VAPID config, oversized payload,
- * invalid `topic`, `ttl`, `concurrency`, or `timeoutMs` — before anything is sent.
+ * invalid `topic`, `urgency`, `ttl`, `concurrency`, or `timeoutMs` — before anything is sent.
  * A malformed subscription is per-subscription data and lands in `failed` as an
  * {@link InvalidSubscriptionError}.
  * @example
  * ```ts
  * const { delivered, gone, failed } = await sendPushBatch(subscriptions, payload, vapid);
  * await removeFromStore(gone);
- * for (const { endpoint, error } of failed) console.warn("push failed", endpoint, error);
+ * for (const { error } of failed) {
+ *   if (error instanceof WebPushError) console.warn("push refused", error.statusCode);
+ * }
  * ```
  * @see {@link https://web-push.thelazyweb.dev/guides/send-to-many/ | Send to many}
  * @see {@link https://web-push.thelazyweb.dev/guides/handle-errors/ | Handle errors and retries}
@@ -511,14 +578,10 @@ export const sendPushBatch = async (
 	const gone: string[] = [];
 	const failed: SendPushBatchResult["failed"] = [];
 
-	// Rows are often cast from a database or JSON, so a null one has to land in
-	// `failed` rather than reject the whole batch.
 	const sendOne = async (subscription: PushSubscriptionData | null | undefined): Promise<void> => {
 		try {
-			if (!subscription) {
-				throw new InvalidSubscriptionError("Invalid subscription: not an object");
-			}
-			validatePushInputs(payloadBytes, ...subscriptionKeys(subscription));
+			assertSubscription(subscription);
+			validatePushInputs(payloadBytes, subscription.keys.p256dh, subscription.keys.auth);
 			const jwt = await cachedJwtFor(pushServiceOrigin(subscription.endpoint));
 			const accepted = await postToPushService(
 				subscription,

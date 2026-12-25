@@ -10,8 +10,44 @@ this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The built `.mjs` files no longer carry the JSDoc, which stays in the `.d.mts` files where
-  editors read it. A Worker that sends with the package and isn't minified uploads 4.8 kB
-  gzipped instead of 5.1 kB.
+  editors read it. That takes about 0.3 kB, gzipped, off a Worker that sends with the
+  package and isn't minified.
+- An `urgency` other than `very-low`, `low`, `normal` or `high` throws before sending,
+  and `sendPushBatch` throws it once. It used to go out with every send, for the push
+  service to refuse.
+- `@mmmike/web-push/send` exports the `Logger` type its options use.
+
+### Fixed
+
+- `subscribe({ userVisibleOnly: false })` keeps the existing subscription when the browser
+  refuses. Chrome refuses it everywhere but in an extension's service worker, and by then
+  the old subscription had been removed, so the visitor was left with none.
+- `retryAfterMs` is `null` for a `Retry-After` such as `-5` or `1.5`, which were read as
+  dates in the past and gave `0`, meaning retry now. It's also capped at 2^31 - 1, since
+  `setTimeout` fires at once for anything longer.
+- A null subscription and an endpoint with a username or password throw
+  `InvalidSubscriptionError`. Node threw a `TypeError` for both, which looks like a
+  network failure, so a retry loop would repeat it forever.
+- `isPushServiceEndpoint` returns `false` for an endpoint with a username, password or
+  port. No browser's push service uses them, and `fetch` refuses some.
+- A VAPID public key with padding, line breaks or standard base64 characters is sent as
+  the unpadded base64url that RFC 8292 requires. It passed validation but went into the
+  header as written, and a line break inside it made every send throw a `TypeError`.
+- A response body that stalls or breaks off no longer replaces the status that came before
+  it. A 429 kept neither its `statusCode` nor its `retryAfterMs`, and with a `logger` set,
+  an accepted send could reject with a `TimeoutError`. A `logger` that throws no longer
+  fails the send either.
+- `createVapidJwt` and the send functions reject a public and private key from different
+  pairs on Deno, as they already did on Node, Bun and Workers.
+
+### Security
+
+- Sends no longer follow redirects. A subscriber's `https:` endpoint could redirect a send
+  to an `http:` address on your own network, whose response came back in
+  `WebPushError.body`. A redirect now throws a `WebPushError` with its 3xx status.
+- `WebPushError.endpoint` is no longer an enumerable property. `console` and loggers such
+  as pino, which copy an error's fields instead of calling `toJSON`, wrote the full
+  capability URL to the log.
 
 ## [1.5.0] - 2026-10-23
 

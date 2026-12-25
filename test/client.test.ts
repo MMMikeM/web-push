@@ -270,6 +270,41 @@ describe("subscribe", () => {
 		expect(existing.unsubscribe).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		{ existingKey: "the same key", rotate: false },
+		{ existingKey: "an older key", rotate: true },
+	])(
+		"keeps an existing subscription on $existingKey when the browser refuses userVisibleOnly false",
+		async ({ rotate }) => {
+			const vapidPublicKey = randomVapidKey();
+			const existingKey = rotate ? randomVapidKey() : vapidPublicKey;
+			const existing = subscriptionBoundTo(existingKey);
+			const { pushManager } = setupPushEnv({ existing });
+			pushManager.subscribe.mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+
+			await expect(subscribe(vapidPublicKey, { userVisibleOnly: false })).rejects.toMatchObject({
+				name: "NotAllowedError",
+			});
+			expect(existing.unsubscribe).not.toHaveBeenCalled();
+			expect(pushManager.subscribe).toHaveBeenCalledExactlyOnceWith({
+				userVisibleOnly: false,
+				applicationServerKey: urlBase64ToUint8Array(existingKey).buffer,
+			});
+		},
+	);
+
+	it("asks for userVisibleOnly false with the new key when the browser reports no key", async () => {
+		const vapidPublicKey = randomVapidKey();
+		const existing = makeSubscription();
+		const { registration, pushManager } = setupPushEnv({ worker: true, existing });
+		await subscribe(vapidPublicKey, { registration, userVisibleOnly: false });
+		expect(pushManager.subscribe).toHaveBeenNthCalledWith(1, {
+			userVisibleOnly: false,
+			applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+		});
+		expect(existing.unsubscribe).toHaveBeenCalledOnce();
+	});
+
 	it("keeps an existing subscription whose userVisibleOnly mode the browser does not report", async () => {
 		const vapidPublicKey = randomVapidKey();
 		const existing = subscriptionBoundTo(vapidPublicKey);

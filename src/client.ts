@@ -150,6 +150,23 @@ const hasVisibility = (subscription: PushSubscription, userVisibleOnly: boolean)
 };
 
 /**
+ * Chrome refuses `userVisibleOnly: false` outside an extension's service
+ * worker. Asking for it with the existing subscription's own key brings that
+ * refusal out while the subscription is still there. With any other key, Chrome
+ * reports the key mismatch instead.
+ */
+const assertSilentPushAllowed = async (
+	pushManager: PushManager,
+	existing: PushSubscription,
+	applicationServerKey: Uint8Array<ArrayBuffer>,
+): Promise<void> => {
+	await pushManager.subscribe({
+		userVisibleOnly: false,
+		applicationServerKey: existing.options.applicationServerKey ?? applicationServerKey,
+	});
+};
+
+/**
  * Subscribe to push notifications, prompting for permission if needed.
  *
  * Reuses an existing subscription when it was created with the same VAPID key
@@ -165,10 +182,10 @@ const hasVisibility = (subscription: PushSubscription, userVisibleOnly: boolean)
  * @param vapidPublicKey - The server's VAPID public key (URL-safe base64)
  * @throws {Error} when `vapidPublicKey` isn't a 65-byte P-256 public key, checked before
  * anything else, so a misconfigured key never costs a subscriber their subscription.
- * @throws {DOMException} `InvalidCharacterError` when `vapidPublicKey` isn't valid base64url.
  * @throws {DOMException} when the browser refuses the subscription: `NotAllowedError`
- * for `userVisibleOnly: false` anywhere but a Chrome extension's service worker,
- * `AbortError` when its push service is unavailable, as in Brave by default.
+ * for `userVisibleOnly: false`, which Chrome allows only in an extension's service
+ * worker, leaving any existing subscription in place, and `AbortError` when its push
+ * service is unavailable, as in Brave by default.
  * @example
  * ```ts
  * const result = await subscribe(vapidPublicKey);
@@ -212,6 +229,9 @@ export const subscribe = async (
 			hasVisibility(existingSubscription, userVisibleOnly)
 		) {
 			return { status: "subscribed", subscription: existingSubscription, isNew: false };
+		}
+		if (!userVisibleOnly) {
+			await assertSilentPushAllowed(target.pushManager, existingSubscription, applicationServerKey);
 		}
 		await existingSubscription.unsubscribe();
 	}

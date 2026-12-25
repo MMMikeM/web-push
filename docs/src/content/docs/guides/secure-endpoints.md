@@ -9,13 +9,15 @@ A subscription endpoint is a capability URL: anyone holding it, with the subscri
 
 ## Keep endpoints out of logs
 
-[`WebPushError`](/reference/send/#webpusherror) carries the full endpoint so you can act on it, but its `toJSON` truncates the endpoint and the response body. A structured logger that serializes the error therefore never stores a URL that can push. If you log fields by hand, log `statusCode` and `retryAfterMs`, not `endpoint`.
+[`WebPushError`](/reference/send/#webpusherror) carries the full endpoint so you can act on it, but `console` and loggers that copy an error's fields leave it out, and `JSON.stringify` truncates it along with the response body. If you log fields by hand, log `statusCode` and `retryAfterMs`, not `endpoint`.
+
+The `TypeError` a failed connection throws isn't as careful: Deno and Bun put the full URL in it. Log its `name` instead of the error.
 
 Treat your subscriptions table the same way you treat session tokens.
 
 ## Only push to real push services
 
-The send functions POST to whatever endpoint a subscription names, and the subscription came from a browser. The library rejects endpoints that aren't `https:`, as [RFC 8030 §3](https://www.rfc-editor.org/rfc/rfc8030#section-3) requires, but it can't know which hosts are genuine push services.
+The send functions POST to whatever endpoint a subscription names, and the subscription came from a browser. The library rejects endpoints that aren't `https:`, as [RFC 8030 §3](https://www.rfc-editor.org/rfc/rfc8030#section-3) requires, and never follows a redirect to another URL, but it can't know which hosts are genuine push services.
 
 If a hostile client registers `https://internal-service.local/hooks` as its "push endpoint", your server becomes a proxy into networks it can reach and the attacker can't. Where that matters, allowlist the real push hosts when you save a subscription:
 

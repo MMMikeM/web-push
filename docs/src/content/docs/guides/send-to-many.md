@@ -32,7 +32,7 @@ A failed send never rejects the batch. Every subscription lands in one of three 
 
 ## What throws instead
 
-Mistakes in your own input throw before anything is sent, rather than appearing ten thousand times in `failed`: a bad VAPID config, a payload over the 3,993-byte limit, an invalid `topic`, or an invalid `ttl`, `concurrency` or `timeoutMs`.
+Mistakes in your own input throw before anything is sent, rather than appearing ten thousand times in `failed`: a bad VAPID config, a payload over the 3,993-byte limit, or an invalid `topic`, `urgency`, `ttl`, `concurrency` or `timeoutMs`.
 
 ## Concurrency and other batch options
 

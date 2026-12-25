@@ -315,6 +315,62 @@ describe("createVapidJwt", () => {
 		});
 	});
 
+	it("rejects a public and a private key from different pairs", async () => {
+		const { publicKey } = await generateVapidKeys();
+		const { privateKey } = await generateVapidKeys();
+		await expect(
+			createVapidJwt({
+				audience: "https://example.com",
+				subject: "mailto:a@b.com",
+				publicKey,
+				privateKey,
+			}),
+		).rejects.toThrow("VAPID keys are not a valid P-256 key pair");
+	});
+
+	it("rejects them too where the import never compares the halves, as on Deno", async () => {
+		const { publicKey } = await generateVapidKeys();
+		const signer = await generateVapidKeys();
+		const signerPoint = urlBase64ToUint8Array(signer.publicKey);
+		const importKey = crypto.subtle.importKey.bind(crypto.subtle) as (
+			...args: unknown[]
+		) => Promise<CryptoKey>;
+		vi.spyOn(crypto.subtle, "importKey").mockImplementation((...args: unknown[]) => {
+			const [format, key, ...rest] = args;
+			return format === "jwk"
+				? importKey(
+						format,
+						{
+							...(key as JsonWebKey),
+							x: uint8ArrayToUrlBase64(signerPoint.slice(1, 33)),
+							y: uint8ArrayToUrlBase64(signerPoint.slice(33)),
+						},
+						...rest,
+					)
+				: importKey(...args);
+		});
+
+		await expect(
+			createVapidJwt({
+				audience: "https://example.com",
+				subject: "mailto:a@b.com",
+				publicKey,
+				privateKey: signer.privateKey,
+			}),
+		).rejects.toThrow("VAPID keys are not a valid P-256 key pair");
+	});
+
+	it("rejects a public key that only fails once it verifies, as on Deno, with a plain Error", async () => {
+		const pair = await generateVapidKeys();
+		vi.spyOn(crypto.subtle, "verify").mockRejectedValue(new TypeError("Invalid key format"));
+		await expect(
+			createVapidJwt({ audience: "https://example.com", subject: "mailto:a@b.com", ...pair }),
+		).rejects.toMatchObject({
+			name: "Error",
+			message: "VAPID keys are not a valid P-256 key pair",
+		});
+	});
+
 	it("rejects a non-base64url public key with a plain Error", async () => {
 		const { privateKey } = await generateVapidKeys();
 		await expect(
