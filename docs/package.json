@@ -9,26 +9,26 @@
 		"preview": "astro preview"
 	},
 	"devDependencies": {
-		"@astrojs/sitemap": "^3.7.4",
-		"@astrojs/starlight": "^0.42.6",
-		"@fontsource-variable/source-serif-4": "^5.3.1",
-		"@fontsource/ibm-plex-mono": "^5.3.0",
+		"@astrojs/sitemap": "^3.7.8",
+		"@astrojs/starlight": "^0.43.3",
+		"@fontsource-variable/source-serif-4": "^5.3.2",
+		"@fontsource/ibm-plex-mono": "^5.3.2",
 		"@types/hast": "^3.0.5",
-		"astro": "^7.2.10",
-		"hast-util-select": "^6.0.4",
-		"oxfmt": "^0.61.0",
+		"astro": "^7.5.2",
+		"hast-util-select": "^7.0.0",
+		"oxfmt": "^0.83.0",
 		"rehype-parse": "^9.0.1",
 		"rehype-remark": "^10.0.1",
 		"remark-gfm": "^4.0.1",
 		"remark-stringify": "^11.0.0",
 		"starlight-llms-txt": "^0.12.0",
-		"typescript": "7.1.0-beta",
+		"typescript": "7.1.2",
 		"unified": "^11.0.5",
 		"unist-util-remove": "^4.0.0",
-		"wrangler": "^4.151.0"
+		"wrangler": "^4.176.0"
 	},
 	"engines": {
-		"node": ">=22.22.0"
+		"node": ">=22.23.4"
 	},
 	"packageManager": "pnpm@12.14.0"
 }
